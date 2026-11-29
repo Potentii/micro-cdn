@@ -170,7 +170,7 @@ async function getFileMetadata(filePath, fields, logger) {
 
 
 	if(fields.has('hash')){
-		hash = (await getFileHash(filePath, 'sha256')).digest('hex');
+		hash = await getHash(filePath);
 		logger.set({hash: hash});
 	}
 
@@ -187,8 +187,14 @@ async function getFileMetadata(filePath, fields, logger) {
 }
 
 
-
-
+/**
+ *
+ * @param {string} filePath
+ * @return {Promise<string>}
+ */
+async function getHash(filePath){
+	return (await getFileHash(filePath, 'sha256')).digest('hex')
+}
 
 
 
@@ -447,6 +453,8 @@ export default class FilesController {
 
 			// TODO support thumbnail generation (using a control header or queryparam maybe) (must install ffmpeg/sharp)
 
+			let filePath;
+			let fileStreamStarted = false;
 			try {
 				const fileId = extractFileId(req, res);
 
@@ -459,73 +467,64 @@ export default class FilesController {
 				const copyFromPath = copyFromFileId?.length ? getFilePathFromFileId(req.auth.location, copyFromFileId) : null;
 				res.locals.logger.set({ copyFromPath: copyFromPath });
 
-
-				// const contentType = req.headers?.['Content-Type']?.trim();
-				// Joi.assert(contentType, Joi.string().required().label(`$headers.Content-Type`));
-				//
-				// const extension = mime.getExtension(contentType);
-				// res.locals.logger.set({ extension: extension });
-				// if (!extension)
-				// 	throw ApiError.builder()
-				// 		.status(400)
-				// 		.internalCode(`CREATE_FILE:UNKNOWN_CONTENT_TYPE`)
-				// 		.code(`CREATE_FILE:UNKNOWN_CONTENT_TYPE`)
-				// 		.message(`Unknown content type "${contentType}"`)
-				// 		.build();
-
-
-				// const bucket = req.headers?.['X-File-Bucket']?.trim().replaceAll('\\', '/');
-				// Joi.assert(bucket, Joi.string().optional().allow(null).label(`$headers.X-File-Bucket`));
-
-
-				// const fileName = uuid.v4() + '.' + extension;
-				// const fileId = (bucket ? path.join(bucket, fileName) : fileName).replaceAll('\\', '/');
-				// res.locals.logger.set({ fileId: fileId });
-
-				// const userLocation = req.auth.location;
-				// res.locals.logger.set({ userLocation: userLocation });
-				//
-				// const cdnPathUser = getCdnPathForUser(userLocation);
-				// const filePath = path.join(cdnPathUser, `./files`, fileId);
-				// res.locals.logger.set({ cdnPathUser: cdnPathUser });
-
-				const filePath = getFilePathFromFileId(req.auth.location, fileId);
+				filePath = getFilePathFromFileId(req.auth.location, fileId);
 				res.locals.logger.set({ filePath: filePath });
 
-				if(fs.existsSync(filePath)){
-					throw ApiError.builder()
-						.status(409)
-						.internalCode(`CREATE_FILE:ALREADY_EXISTS`)
-						.code(`CREATE_FILE:ALREADY_EXISTS`)
-						.message(`File ID already exists`)
-						.build();
+				const fileAlreadyExists = fs.existsSync(filePath);
+				let fileAlreadyExistsAndIsIdentical = false;
+
+				if(fileAlreadyExists){
+					fileAlreadyExistsAndIsIdentical = copyFromPath && (await getHash(copyFromPath)) === (await getHash(filePath));
+
+					if(!fileAlreadyExistsAndIsIdentical)
+						throw ApiError.builder()
+							.status(409)
+							.internalCode(`CREATE_FILE:ALREADY_EXISTS`)
+							.code(`CREATE_FILE:ALREADY_EXISTS`)
+							.message(`File ID already exists`)
+							.build();
 				}
 
-				try {
-					const stat = await fs.promises.stat(path.dirname(filePath));
-				} catch (err) {
-					if (err.code === 'ENOENT') {
-						await fs.promises.mkdir(path.dirname(filePath), {recursive: true});
+				if(!fileAlreadyExistsAndIsIdentical) {
+					try {
+						const stat = await fs.promises.stat(path.dirname(filePath));
+					} catch (err) {
+						if (err.code === 'ENOENT') {
+							await fs.promises.mkdir(path.dirname(filePath), {recursive: true});
+						}
 					}
+
+					const newFileWriteStream = fs.createWriteStream(filePath, { highWaterMark: 4 * 1024 * 1024 });
+
+					let readStream;
+					if (copyFromPath) {
+						readStream = fs.createReadStream(copyFromPath, {autoClose: true});
+					} else {
+						readStream = req;
+					}
+
+
+					fileStreamStarted = true;
+					res.locals.logger.set({pipelineStarted: true});
+					await stream.promises.pipeline(readStream, newFileWriteStream);
+
+					// readStream.pipe(newFileWriteStream);
+					//
+					// await new Promise((resolve, reject) => {
+					// 	readStream.once('end', () => resolve());
+					// 	readStream.once('error', err => reject(err));
+					// 	newFileWriteStream.once('error', err => reject(err));
+					// });
+					// res.locals.logger.set({uploadDone: true});
+					//
+					// await new Promise((resolve, reject) => {
+					// 	newFileWriteStream.close(err => {
+					// 		if (err) reject(err);
+					// 		else resolve();
+					// 	});
+					// });
+					res.locals.logger.set({pipelineDone: true});
 				}
-
-				const newFileWriteStream = fs.createWriteStream(filePath, { autoClose: true });
-
-				let readStream;
-				if(copyFromPath){
-					readStream = fs.createReadStream(copyFromPath, { autoClose: true });
-				} else{
-					readStream = req;
-				}
-
-				readStream.pipe(newFileWriteStream);
-
-				await new Promise((resolve, reject) => {
-					readStream.once('end', () => resolve());
-					readStream.once('error', err => reject(err));
-					newFileWriteStream.once('error', err => reject(err));
-				});
-				res.locals.logger.set({ uploadDone: true });
 
 
 				const metadata = await getFileMetadata(filePath, ALL_FILE_METADATA_FIELDS, res.locals.logger);
@@ -547,10 +546,18 @@ export default class FilesController {
 
 				res.locals.logger.info(`CREATE_FILE:FINISHED`, `Created file successfully`);
 
-				return res.status(201)
+				return res.status(fileAlreadyExistsAndIsIdentical ? 200 : 201)
 					.json(ResponseEnvelope.withData(responsePayload))
 					.end();
 			} catch (err) {
+
+				try{
+					if(filePath && fileStreamStarted)
+						await fs.promises.unlink(filePath);
+				} catch (err2){
+					res.locals.logger.warn(`CREATE_FILE:CLEANUP_FAILED`, `Failed to clean up file after error`, err);
+				}
+
 				if (err instanceof ApiError)
 					throw err;
 				if (err instanceof Joi.ValidationError)

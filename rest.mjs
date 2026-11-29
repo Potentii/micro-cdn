@@ -33,6 +33,12 @@ export default class Rest {
 		const httpsSrv = https.createServer(options, app);
 		const httpSrv = http.createServer(app);
 
+		httpsSrv.requestTimeout = 0;
+		httpsSrv.headersTimeout = 0;
+
+		httpSrv.requestTimeout = 0;
+		httpSrv.headersTimeout = 0;
+
 		// app.use(cors());
 		app.use(cors({
 			credentials: true,
