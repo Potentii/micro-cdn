@@ -10,6 +10,7 @@ import express from "express";
 import * as uuid from 'uuid';
 import FileUtils from "../../../utils/file-utils.mjs";
 import PreviewService from "../../../services/preview-service.mjs";
+import CmdGenerateFilePreviewProducer from "../../../messaging/producers/cmd-generate-file-preview-producer.mjs";
 
 // /**
 //  * @typedef {'image'|'video'|'video-stream'|'unknown'} EFileType
@@ -356,10 +357,10 @@ export default class FilesController {
 
 
 
-		router.get('/previews/*fileId', (req, res, next) => {
+		router.get('/static-previews/*fileId', (req, res, next) => {
 			const fileId = extractFileId(req, res);
 			const previewFileId = PreviewService.getPreviewFileIdForFileId(fileId);
-			const previewsDirPath = PreviewService.getPreviewsFolderPathForUser(req.auth.location);
+			const previewsDirPath = PreviewService.getStaticPreviewsFolderPathForUser(req.auth.location);
 
 			// *Preparing the request so express.static can find the file:
 			req.url = previewFileId;
@@ -369,104 +370,21 @@ export default class FilesController {
 		});
 
 
-		// router.get(`/files/*fileId`, async (req, res, next) => {
-		// 	let fileId;
-		// 	try {
-		// 		fileId = extractFileId(req, res);
-		//
-		// 		const userLocation = req.auth.location;
-		// 		res.locals.logger.set({userLocation: userLocation});
-		//
-		// 		const filePath = path.join(getCdnPathForUser(userLocation), `./files`, fileId);
-		//
-		// 		const ext = path.extname(filePath).replace('.', '').toLowerCase();
-		//
-		// 		const mimeType = mime.getType(ext);
-		//
-		//
-		// 		let stream;
-		// 		if (mimeType.startsWith('video/') && req.headers?.range?.trim?.().length) {
-		//
-		// 			// *If it's video/streamable:
-		// 			const stat = await fs.promises.stat(filePath);
-		// 			const range = req.headers.range;
-		// 			const positions = range.replace(/bytes=/, '').split('-');
-		// 			const start = parseInt(positions[0], 10);
-		// 			const total = stat.size;
-		// 			const end = positions[1] ? parseInt(positions[1], 10) : total - 1;
-		// 			const chunksize = (end - start) + 1;
-		// 			res.writeHead(206, {
-		// 				'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
-		// 				'Accept-Ranges': 'bytes',
-		// 				'Content-Length': chunksize,
-		// 				'Content-Type': mimeType,
-		// 			});
-		// 			stream = fs.createReadStream(filePath, {autoClose: true, start: start, end: end});
-		//
-		// 		} else {
-		//
-		// 			// *If it's static:
-		// 			stream = fs.createReadStream(filePath, {autoClose: true});
-		//
-		// 		}
-		//
-		//
-		// 		new Promise((resolve, reject) => {
-		//
-		// 			stream.on('open', () => {
-		// 				res.locals.logger.info(`GET_FILE:READ_START`, `Started to read/stream a file`);
-		// 				stream.pipe(res);
-		// 			});
-		// 			stream.on('close', code => {
-		// 				if (!res.writableEnded) {
-		// 					stream.destroy();
-		// 				}
-		// 				res.locals.logger.info(`GET_FILE:READ_CLOSED`, `Closed read/stream of file`, {code: code});
-		// 			});
-		// 			stream.on('end', () => {
-		// 				res.locals.logger.info(`GET_FILE:READ_END`, `Finished reading/streaming file`);
-		// 				resolve();
-		// 			});
-		// 			stream.on('error', err => {
-		// 				if (!res.headersSent) {
-		// 					res.status(500).end();
-		// 				}
-		// 			});
-		//
-		// 		});
-		//
-		//
-		// 	} catch (err) {
-		// 		if (err instanceof ApiError)
-		// 			throw err;
-		// 		if (err instanceof Joi.ValidationError)
-		// 			throw err;
-		// 		if (err.code === 'ENOENT') {
-		// 			throw ApiError.builder()
-		// 				.status(404)
-		// 				.internalCode(`GET_FILE:NOT_FOUND`)
-		// 				.code(`GET_FILE:NOT_FOUND`)
-		// 				.message(`The file "${fileId}" could not be found`)
-		// 				.cause(err)
-		// 				.build();
-		// 		} else {
-		// 			throw ApiError.builder()
-		// 				.status(500)
-		// 				.internalCode(`GET_FILE:UNKNOWN_ERR`)
-		// 				.code(`GET_FILE:UNKNOWN_ERR`)
-		// 				.message(`Unknown error`)
-		// 				.cause(err)
-		// 				.build();
-		// 		}
-		// 	}
-		// });
+		router.get('/animated-previews/*fileId', (req, res, next) => {
+			const fileId = extractFileId(req, res);
+			const previewFileId = PreviewService.getPreviewFileIdForFileId(fileId);
+			const previewsDirPath = PreviewService.getAnimatedPreviewsFolderPathForUser(req.auth.location);
+
+			// *Preparing the request so express.static can find the file:
+			req.url = previewFileId;
+
+			// * Serving the file:
+			express.static(previewsDirPath)(req, res, next);
+		});
 
 
 
 		router.post(`/files/*fileId`, async (req, res, next) => {
-
-			// TODO support thumbnail generation (using a control header or queryparam maybe) (must install ffmpeg/sharp)
-
 			let filePath;
 			let fileStreamStarted = false;
 			try {
@@ -521,23 +439,12 @@ export default class FilesController {
 					fileStreamStarted = true;
 					res.locals.logger.set({pipelineStarted: true});
 					await stream.promises.pipeline(readStream, newFileWriteStream);
-
-					// readStream.pipe(newFileWriteStream);
-					//
-					// await new Promise((resolve, reject) => {
-					// 	readStream.once('end', () => resolve());
-					// 	readStream.once('error', err => reject(err));
-					// 	newFileWriteStream.once('error', err => reject(err));
-					// });
-					// res.locals.logger.set({uploadDone: true});
-					//
-					// await new Promise((resolve, reject) => {
-					// 	newFileWriteStream.close(err => {
-					// 		if (err) reject(err);
-					// 		else resolve();
-					// 	});
-					// });
 					res.locals.logger.set({pipelineDone: true});
+
+
+					await CmdGenerateFilePreviewProducer.enqueuePreviewGenerationForFile(res.locals.correlationId, fileId, req.auth.location, fileId, true);
+					res.locals.logger.set({previewGenerationEnqueued: true});
+
 				}
 
 

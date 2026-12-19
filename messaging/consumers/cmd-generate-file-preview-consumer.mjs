@@ -3,6 +3,7 @@ import Joi from "joi";
 import Rabbitmq from "@potentii/rabbitmq-utils";
 import {rabbitmqConn} from "../rabbitmq/rabbitmq.mjs";
 import PreviewService from "../../services/preview-service.mjs";
+import CmdGenerateFilePreviewProducer from "../producers/cmd-generate-file-preview-producer.mjs";
 
 
 /**
@@ -68,7 +69,7 @@ export default class CmdGenerateFilePreviewConsumer {
 			} catch (err){
 				logger.error(`GENERATE_PREVIEW:ERROR`, `Generate preview processing failed`, err);
 				try{
-					await instance.produce(CmdGenerateFilePreviewConsumer.#dlqQueueName, msg.content);
+					await CmdGenerateFilePreviewProducer.sendMessageToDlq(msg.content);
 				} catch (err2){
 					logger.error(`GENERATE_PREVIEW:ERROR:DLQ_FAILED`, `Generate preview processing failed and also failed to send to DLQ`, err2);
 				}

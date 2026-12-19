@@ -78,22 +78,26 @@ export default class VideoUtils {
 	 * @return {boolean}
 	 */
 	static hasVrMetadata(metadata) {
-		const text = JSON.stringify({
-			formatTags: metadata.format?.tags,
-			streams: metadata.streams?.map((stream) => ({
-				tags: stream.tags,
-				sideData: stream.side_data_list,
-			})),
-		}).toLowerCase();
+		const layout = VideoUtils.detectVideoLayoutFromMetadata(metadata);
+		return layout && layout !== 'FLAT';
 
-		return [
-			'spherical',
-			'equirectangular',
-			'spherical video',
-			'stereo_mode',
-			'stereo mode',
-			'projection',
-		].some((keyword) => text.includes(keyword));
+
+		// const text = JSON.stringify({
+		// 	formatTags: metadata.format?.tags,
+		// 	streams: metadata.streams?.map((stream) => ({
+		// 		tags: stream.tags,
+		// 		sideData: stream.side_data_list,
+		// 	})),
+		// }).toLowerCase();
+		//
+		// return [
+		// 	'spherical',
+		// 	'equirectangular',
+		// 	'spherical video',
+		// 	'stereo_mode',
+		// 	'stereo mode',
+		// 	'projection',
+		// ].some((keyword) => text.includes(keyword));
 	}
 
 	/**
@@ -112,7 +116,96 @@ export default class VideoUtils {
 	 */
 	static getVideoSizeFromMetadata(metadata){
 		return metadata?.format?.size ? Number(metadata?.format?.size) : undefined;
+	}
 
+
+
+
+
+	/**
+	 *
+	 * @param {FFProbeMetadata} metadata
+	 * @return {?FFProbeStream}
+	 */
+	static getVideoStreamFromMetadata(metadata){
+		return metadata?.streams?.find?.((s) => s.codec_type === 'video');
+	}
+
+	/**
+	 * Detects whether a video is Flat or a VR format using stream metadata and dimensions.
+	 * @param {FFProbeMetadata} metadata
+	 * @returns {?EVideoLayout}
+	 */
+	static detectVideoLayoutFromMetadata(metadata) {
+		const videoStream = VideoUtils.getVideoStreamFromMetadata(metadata);
+		if(!videoStream)
+			return null;
+		return VideoUtils.detectVideoLayoutFromStream(videoStream);
+	}
+
+
+
+	/**
+	 * @typedef { 'FLAT' | 'SBS_180' | 'OU_360' | 'MONO_360' | 'SBS_FISHEYE' } EVideoLayout
+	 */
+
+
+	/**
+	 * Detects whether a video is Flat or a VR format using stream metadata and dimensions.
+	 * @param {FFProbeStream} videoStream - Video stream object from ffprobe
+	 * @returns {EVideoLayout}
+	 */
+	static detectVideoLayoutFromStream(videoStream) {
+		let isSpherical = false;
+		let projection = '';
+		let stereoMode = '';
+
+		// 1. Inspect FFmpeg side_data_list (Stereo 3D & Spherical Mapping tags)
+		if (Array.isArray(videoStream.side_data_list)) {
+			for (const data of videoStream.side_data_list) {
+				if (data.side_data_type === 'Stereo 3D' && data.type) {
+					stereoMode = data.type.toLowerCase();
+				}
+				if (data.side_data_type === 'Spherical Mapping') {
+					isSpherical = true;
+					if (data.projection) {
+						projection = data.projection.toLowerCase();
+					}
+				}
+			}
+		}
+
+		// 2. Check container/stream tags (some encoders write stereo_mode in tags)
+		if (!stereoMode && videoStream.tags?.stereo_mode) {
+			stereoMode = videoStream.tags.stereo_mode.toLowerCase();
+		}
+
+		// Evaluate explicit metadata first
+		if (stereoMode.includes('side by side') || stereoMode.includes('left_right')) {
+			return projection.includes('fisheye') ? 'SBS_FISHEYE' : 'SBS_180';
+		}
+		if (stereoMode.includes('top and bottom') || stereoMode.includes('top_bottom')) {
+			return 'OU_360';
+		}
+		if (isSpherical && !stereoMode) {
+			return 'MONO_360';
+		}
+
+		// 3. Fallback heuristic based on resolution & aspect ratio (for stripped metadata)
+		const { width, height } = videoStream;
+		if (width && height && width >= 2560) {
+			const ratio = width / height;
+			// 2:1 aspect ratio on high-res video is standard for 180° SBS VR (e.g., 3840x1920, 7680x3840)
+			if (Math.abs(ratio - 2.0) < 0.05) {
+				return 'SBS_180';
+			}
+			// 1:1 aspect ratio on high-res video is standard for 360° Over-Under VR (e.g., 3840x3840)
+			if (Math.abs(ratio - 1.0) < 0.05) {
+				return 'OU_360';
+			}
+		}
+
+		return 'FLAT';
 	}
 
 
