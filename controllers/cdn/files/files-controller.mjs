@@ -1,64 +1,64 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import stream from 'node:stream';
 import {ApiError, ResponseEnvelope} from "@potentii/rest-envelopes";
-import {getCdnPathForUser} from "../../../utils/cdn-folder-utils.mjs";
+import {getCdnPathForUser, getFilePathFromFileId} from "../../../utils/cdn-folder-utils.mjs";
 import {expressjwt} from "express-jwt";
 import {withToken, withTokenFromHeaderOrQuery} from "../../../utils/jwt-utils.mjs";
 import Joi from "joi";
 import express from "express";
-import VideoUtils from "../../../utils/video-utils.mjs";
 import * as uuid from 'uuid';
+import FileUtils from "../../../utils/file-utils.mjs";
+import PreviewService from "../../../services/preview-service.mjs";
 
-/**
- * @typedef {'image'|'video'|'video-stream'|'unknown'} EFileType
- */
-
-
-/**
- *
- * @param {string} filePath
- * @param {string} algorithm
- * @return {Promise<Hash>}
- */
-async function getFileHash(filePath, algorithm = 'sha256') {
-	const hash = crypto.createHash(algorithm);
-	await stream.promises.pipeline(fs.createReadStream(filePath), hash);
-	return hash;
-}
-
-
-
-/**
- *
- * @param {string} extension
- * @return {EFileType}
- */
-function getType(extension) {
-	if (/^\.(svg|png|jpg|jpeg|gif|webp|avif|avif-sequence)$/i.test(extension))
-		return 'image';
-	if (/^\.(mp4|mpeg|mpg|mov|wmv|flv|avi|webm)$/i.test(extension))
-		return 'video';
-	if (/^\.(mpd|m3u8)$/i.test(extension))
-		return 'video-stream';
-	return 'unknown';
-}
+// /**
+//  * @typedef {'image'|'video'|'video-stream'|'unknown'} EFileType
+//  */
+//
+//
+// /**
+//  *
+//  * @param {string} filePath
+//  * @param {string} algorithm
+//  * @return {Promise<Hash>}
+//  */
+// async function getFileHash(filePath, algorithm = 'sha256') {
+// 	const hash = crypto.createHash(algorithm);
+// 	await stream.promises.pipeline(fs.createReadStream(filePath), hash);
+// 	return hash;
+// }
 
 
-/**
- * @typedef {{ type: ?EFileType, isPlaybackMedia: ?boolean, videoLengthSeconds: ?number, sizeBytes: ?number, isVrVideo: ?boolean, hash: ?string }} FileMetadata
- */
+//
+// /**
+//  *
+//  * @param {string} extension
+//  * @return {EFileType}
+//  */
+// function getType(extension) {
+// 	if (/^\.(svg|png|jpg|jpeg|gif|webp|avif|avif-sequence)$/i.test(extension))
+// 		return 'image';
+// 	if (/^\.(mp4|mpeg|mpg|mov|wmv|flv|avi|webm)$/i.test(extension))
+// 		return 'video';
+// 	if (/^\.(mpd|m3u8)$/i.test(extension))
+// 		return 'video-stream';
+// 	return 'unknown';
+// }
 
-/**
- * @typedef {'type'|'isPlaybackMedia'|'videoLengthSeconds'|'sizeBytes'|'isVrVideo'|'hash'} EFileMetadataField
- */
 
-/**
- *
- * @type {Set<EFileMetadataField>}
- */
-const ALL_FILE_METADATA_FIELDS = new Set(['type','isPlaybackMedia','videoLengthSeconds','sizeBytes','isVrVideo','hash']);
+// /**
+//  * @typedef {{ type: ?EFileType, isPlaybackMedia: ?boolean, videoLengthSeconds: ?number, sizeBytes: ?number, isVrVideo: ?boolean, hash: ?string }} FileMetadata
+//  */
+//
+// /**
+//  * @typedef {'type'|'isPlaybackMedia'|'videoLengthSeconds'|'sizeBytes'|'isVrVideo'|'hash'} EFileMetadataField
+//  */
+
+// /**
+//  *
+//  * @type {Set<EFileMetadataField>}
+//  */
+// const ALL_FILE_METADATA_FIELDS = new Set(['type','isPlaybackMedia','videoLengthSeconds','sizeBytes','isVrVideo','hash']);
 
 /**
  *
@@ -89,7 +89,7 @@ function extractFieldsQueryParam(req){
 	Joi.assert(fields, Joi.array().optional().allow(null).items(Joi.string().valid('*', 'type', 'isPlaybackMedia', 'videoLengthSeconds', 'sizeBytes', 'isVrVideo', 'hash').label(`$query.fields[i]`)).label(`$query.fields`));
 
 	if(fields.includes('*'))
-		return ALL_FILE_METADATA_FIELDS;
+		return FileUtils.ALL_FILE_METADATA_FIELDS;
 
 	return new Set(fields);
 }
@@ -98,103 +98,103 @@ function extractFieldsQueryParam(req){
 
 
 
+//
+// /**
+//  *
+//  * @param {string} filePath
+//  * @param {?Set<EFileMetadataField>} fields
+//  * @param {import('@potentii/logger-js-pino').Logger} logger
+//  * @return {Promise<FileMetadata>}
+//  */
+// async function getFileMetadata(filePath, fields, logger) {
+// 	if(!fields || fields.size === 0){
+// 		return {
+// 			type: undefined,
+// 			isPlaybackMedia: undefined,
+// 			videoLengthSeconds: undefined,
+// 			sizeBytes: undefined,
+// 			isVrVideo: undefined,
+// 			hash: undefined,
+// 		}
+// 	}
+//
+// 	let type = undefined;
+// 	let isPlaybackMedia = undefined;
+// 	let sizeBytes = undefined;
+// 	let videoLengthSeconds = undefined;
+// 	let isVrVideo = undefined;
+// 	let hash = undefined;
+//
+// 	if(fields.has('type') || fields.has('isPlaybackMedia') || fields.has('videoLengthSeconds') || fields.has('sizeBytes') || fields.has('isVrVideo')){
+// 		type = getType(path.extname(filePath));
+// 		logger.set({type: type});
+//
+// 		if(fields.has('isPlaybackMedia') || fields.has('videoLengthSeconds') || fields.has('sizeBytes') || fields.has('isVrVideo')){
+// 			isPlaybackMedia = type === 'video' || type === 'video-stream';
+// 			logger.set({isPlaybackMedia: isPlaybackMedia});
+//
+//
+// 			if(fields.has('videoLengthSeconds') || fields.has('sizeBytes') || fields.has('isVrVideo')){
+// 				let isVrVideo = false;
+// 				if (isPlaybackMedia) {
+// 					const probeMetadata = await VideoUtils.probe(filePath);
+// 					logger.set({probeMetadata: probeMetadata});
+//
+// 					if (fields.has('sizeBytes')) {
+// 						sizeBytes = VideoUtils.getVideoSizeFromMetadata(probeMetadata);
+// 						logger.set({sizeBytes: sizeBytes});
+// 					}
+// 					if (fields.has('isVrVideo')) {
+// 						isVrVideo = VideoUtils.hasVrMetadata(probeMetadata);
+// 						logger.set({isVrVideo: isVrVideo});
+// 					}
+// 					if (fields.has('videoLengthSeconds')){
+// 						videoLengthSeconds = VideoUtils.getVideoDurationInSecondsFromMetadata(probeMetadata);
+// 						logger.set({videoLengthSeconds: videoLengthSeconds});
+// 					}
+// 				}
+//
+//
+// 				if (fields.has('sizeBytes')) {
+// 					if (!sizeBytes) {
+// 						const stat = await fs.promises.stat(filePath);
+// 						sizeBytes = stat.size;
+// 						logger.set({sizeBytes: sizeBytes});
+// 					}
+// 				}
+// 			}
+//
+// 		}
+// 	}
+//
+//
+//
+// 	if(fields.has('hash')){
+// 		hash = await getHash(filePath);
+// 		logger.set({hash: hash});
+// 	}
+//
+//
+//
+// 	return {
+// 		type: fields.has('type') ? type : undefined,
+// 		isPlaybackMedia: fields.has('isPlaybackMedia') ? isPlaybackMedia : undefined,
+// 		videoLengthSeconds: fields.has('videoLengthSeconds') ? (videoLengthSeconds ? Number(videoLengthSeconds) : undefined) : undefined,
+// 		sizeBytes: fields.has('sizeBytes') ? (sizeBytes ? Number(sizeBytes) : undefined) : undefined,
+// 		isVrVideo: fields.has('isVrVideo') ? isVrVideo : undefined,
+// 		hash: fields.has('hash') ? hash : undefined,
+// 	};
+// }
 
-/**
- *
- * @param {string} filePath
- * @param {?Set<EFileMetadataField>} fields
- * @param {import('@potentii/logger-js-pino').Logger} logger
- * @return {Promise<FileMetadata>}
- */
-async function getFileMetadata(filePath, fields, logger) {
-	if(!fields || fields.size === 0){
-		return {
-			type: undefined,
-			isPlaybackMedia: undefined,
-			videoLengthSeconds: undefined,
-			sizeBytes: undefined,
-			isVrVideo: undefined,
-			hash: undefined,
-		}
-	}
 
-	let type = undefined;
-	let isPlaybackMedia = undefined;
-	let sizeBytes = undefined;
-	let videoLengthSeconds = undefined;
-	let isVrVideo = undefined;
-	let hash = undefined;
-
-	if(fields.has('type') || fields.has('isPlaybackMedia') || fields.has('videoLengthSeconds') || fields.has('sizeBytes') || fields.has('isVrVideo')){
-		type = getType(path.extname(filePath));
-		logger.set({type: type});
-
-		if(fields.has('isPlaybackMedia') || fields.has('videoLengthSeconds') || fields.has('sizeBytes') || fields.has('isVrVideo')){
-			isPlaybackMedia = type === 'video' || type === 'video-stream';
-			logger.set({isPlaybackMedia: isPlaybackMedia});
-
-
-			if(fields.has('videoLengthSeconds') || fields.has('sizeBytes') || fields.has('isVrVideo')){
-				let isVrVideo = false;
-				if (isPlaybackMedia) {
-					const probeMetadata = await VideoUtils.probe(filePath);
-					logger.set({probeMetadata: probeMetadata});
-
-					if (fields.has('sizeBytes')) {
-						sizeBytes = VideoUtils.getVideoSizeFromMetadata(probeMetadata);
-						logger.set({sizeBytes: sizeBytes});
-					}
-					if (fields.has('isVrVideo')) {
-						isVrVideo = VideoUtils.hasVrMetadata(probeMetadata);
-						logger.set({isVrVideo: isVrVideo});
-					}
-					if (fields.has('videoLengthSeconds')){
-						videoLengthSeconds = VideoUtils.getVideoDurationInSecondsFromMetadata(probeMetadata);
-						logger.set({videoLengthSeconds: videoLengthSeconds});
-					}
-				}
-
-
-				if (fields.has('sizeBytes')) {
-					if (!sizeBytes) {
-						const stat = await fs.promises.stat(filePath);
-						sizeBytes = stat.size;
-						logger.set({sizeBytes: sizeBytes});
-					}
-				}
-			}
-
-		}
-	}
-
-
-
-	if(fields.has('hash')){
-		hash = await getHash(filePath);
-		logger.set({hash: hash});
-	}
-
-
-
-	return {
-		type: fields.has('type') ? type : undefined,
-		isPlaybackMedia: fields.has('isPlaybackMedia') ? isPlaybackMedia : undefined,
-		videoLengthSeconds: fields.has('videoLengthSeconds') ? (videoLengthSeconds ? Number(videoLengthSeconds) : undefined) : undefined,
-		sizeBytes: fields.has('sizeBytes') ? (sizeBytes ? Number(sizeBytes) : undefined) : undefined,
-		isVrVideo: fields.has('isVrVideo') ? isVrVideo : undefined,
-		hash: fields.has('hash') ? hash : undefined,
-	};
-}
-
-
-/**
- *
- * @param {string} filePath
- * @return {Promise<string>}
- */
-async function getHash(filePath){
-	return (await getFileHash(filePath, 'sha256')).digest('hex')
-}
+// /**
+//  *
+//  * @param {string} filePath
+//  * @return {Promise<string>}
+//  */
+// async function getHash(filePath){
+// 	return (await getFileHash(filePath, 'sha256')).digest('hex')
+// }
 
 
 
@@ -235,20 +235,20 @@ export default class FilesController {
 			return fileId;
 		}
 
-		/**
-		 * Extracts the fileId from the request parameters
-		 * @param {?(string[])} fileId
-		 * @return {string}
-		 */
-		function extractPathFromFileIdParam(fileId) {
-			return Array.isArray(fileId) ? path.join(...fileId).replaceAll('\\', '/') : null;
-		}
+		// /**
+		//  * Extracts the fileId from the request parameters
+		//  * @param {?(string[])} fileId
+		//  * @return {string}
+		//  */
+		// function extractPathFromFileIdParam(fileId) {
+		// 	return Array.isArray(fileId) ? path.join(...fileId).replaceAll('\\', '/') : null;
+		// }
 
 
-		function getFilePathFromFileId(userLocation, fileId) {
-			const cdnPathUser = getCdnPathForUser(userLocation);
-			return path.join(cdnPathUser, `./files`, fileId).replaceAll('\\', '/');
-		}
+		// function getFilePathFromFileId(userLocation, fileId) {
+		// 	const cdnPathUser = getCdnPathForUser(userLocation);
+		// 	return path.join(cdnPathUser, `./files`, fileId).replaceAll('\\', '/');
+		// }
 
 
 
@@ -271,7 +271,7 @@ export default class FilesController {
 				const filePath = path.join(getCdnPathForUser(userLocation), `./files`, fileId);
 
 
-				const metadata = await getFileMetadata(filePath, fields, res.locals.logger);
+				const metadata = await FileUtils.getFileMetadata(filePath, fields, res.locals.logger);
 				res.locals.logger.set({ metadata: metadata });
 
 
@@ -352,6 +352,20 @@ export default class FilesController {
 
 			// * Serving the file:
 			express.static(dirPath)(req, res, next);
+		});
+
+
+
+		router.get('/previews/*fileId', (req, res, next) => {
+			const fileId = extractFileId(req, res);
+			const previewFileId = PreviewService.getPreviewFileIdForFileId(fileId);
+			const previewsDirPath = PreviewService.getPreviewsFolderPathForUser(req.auth.location);
+
+			// *Preparing the request so express.static can find the file:
+			req.url = previewFileId;
+
+			// * Serving the file:
+			express.static(previewsDirPath)(req, res, next);
 		});
 
 
@@ -474,7 +488,7 @@ export default class FilesController {
 				let fileAlreadyExistsAndIsIdentical = false;
 
 				if(fileAlreadyExists){
-					fileAlreadyExistsAndIsIdentical = copyFromPath && (await getHash(copyFromPath)) === (await getHash(filePath));
+					fileAlreadyExistsAndIsIdentical = copyFromPath && (await FileUtils.getHash(copyFromPath)) === (await FileUtils.getHash(filePath));
 
 					if(!fileAlreadyExistsAndIsIdentical)
 						throw ApiError.builder()
@@ -527,7 +541,7 @@ export default class FilesController {
 				}
 
 
-				const metadata = await getFileMetadata(filePath, ALL_FILE_METADATA_FIELDS, res.locals.logger);
+				const metadata = await FileUtils.getFileMetadata(filePath, FileUtils.ALL_FILE_METADATA_FIELDS, res.locals.logger);
 				res.locals.logger.set({ metadataDone: true });
 
 

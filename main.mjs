@@ -2,6 +2,7 @@ import Logger from "@potentii/logger-js-pino";
 import process from "node:process";
 import Joi from "joi";
 import Rest from "./rest.mjs";
+import Messaging from "./messaging/messaging.mjs";
 
 
 // *Global error handling:
@@ -15,7 +16,7 @@ process
 			process.abort();
 			return;
 		}
-		process.exit(err.code);
+		process.exit(typeof err.code === 'number' ? err.code : 1);
 	});
 
 
@@ -34,6 +35,9 @@ Joi.assert(process.env.HTTP_PORT, Joi.number().required().min(0).label('$env.HTT
 Joi.assert(process.env.CORS_ALLOW_ORIGINS, Joi.string().required().label('$env.CORS_ALLOW_ORIGINS'));
 Joi.assert(process.env.FFMPEG_PATH, Joi.string().required().label('$env.FFMPEG_PATH'));
 Joi.assert(process.env.FFPROBE_PATH, Joi.string().required().label('$env.FFPROBE_PATH'));
+Joi.assert(process.env.RABBITMQ_URL, Joi.string().required().uri().label('$env.RABBITMQ_URL'));
+Joi.assert(process.env.RABBITMQ_USER, Joi.string().required().label('$env.RABBITMQ_USER'));
+Joi.assert(process.env.RABBITMQ_PASS, Joi.string().required().label('$env.RABBITMQ_PASS'));
 Joi.assert(process.env.TOKEN_PUBLIC_KEY, Joi.string().required().label('$env.TOKEN_PUBLIC_KEY'));
 
 if(!process.env.TOKEN_PUBLIC_KEY.startsWith('-----BEGIN PUBLIC KEY-----'))
@@ -45,6 +49,7 @@ process.env.CDN_FOLDER_NAME = 'micro-cdn';
 
 // *Setting up the app's components:
 await Rest.setup();
+await Messaging.setup();
 
 
 Logger.info(`APP:SETUP_COMPLETE`, `Application setup completed`);
